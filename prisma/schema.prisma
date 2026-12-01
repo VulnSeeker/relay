@@ -51,7 +51,6 @@ model Contact {
   @@index([organizationId])
 }
 
-/// [M2] Ingested messages. externalId = idempotency key per channel.
 model Message {
   id String @id @default(cuid())
   organizationId String
@@ -68,7 +67,6 @@ model Message {
   @@index([organizationId, sentAt])
 }
 
-/// [M4] The commitment ledger atom.
 model Commitment {
   id String @id @default(cuid())
   organizationId String
@@ -93,7 +91,6 @@ model Commitment {
   @@index([organizationId, promisorId])
 }
 
-/// [M5] Append-only. Never updated, never deleted.
 model CommitmentEvent {
   id String @id @default(cuid())
   commitmentId String
@@ -105,7 +102,6 @@ model CommitmentEvent {
   @@index([commitmentId, createdAt])
 }
 
-/// [M8] Reminder scheduler state.
 model Reminder {
   id String @id @default(cuid())
   commitmentId String
@@ -117,7 +113,6 @@ model Reminder {
   @@index([scheduledAt, sentAt])
 }
 
-/// [M15] Connector/integration state. Tokens encrypted at rest.
 model Integration {
   id String @id @default(cuid())
   organizationId String
@@ -129,7 +124,6 @@ model Integration {
   @@unique([organizationId, provider])
 }
 
-/// [M10] Pre-aggregated analytics.
 model AnalyticsSnapshot {
   id String @id @default(cuid())
   organizationId String
@@ -141,4 +135,17 @@ model AnalyticsSnapshot {
   fulfilledCount Int @default(0)
   organization Organization @relation(fields:[organizationId], references:[id])
   @@unique([organizationId, dimension, dimensionKey, day])
+}
+
+/// Transactional outbox — guarantees side effects (reminders, notifications)
+/// happen exactly once and survive crashes between commit and dispatch.
+model OutboxEvent {
+  id        String   @id @default(cuid())
+  topic     String
+  payload   Json
+  status    String   @default("PENDING")   // PENDING | PROCESSING | SENT | FAILED
+  attempts  Int      @default(0)
+  lastError String?
+  createdAt DateTime @default(now())
+  @@index([status, createdAt])
 }
