@@ -1,242 +1,518 @@
-```markdown
 # Relay
 
-**A commitment ledger for teams that keep losing track of what they promised.**
-
-Relay reads the messages your team already sends — email, Slack, WhatsApp, a pasted conversation — pulls out every promise someone made ("I'll send the docs tomorrow," "the tech will come Friday," "we'll refund you next week"), and turns each one into a tracked commitment with an owner, a deadline, and a paper trail.
-
-When a promise goes quiet, Relay knows. When it's kept, Relay can prove it.
-
----
-
-## Why this exists
-
-Every tool out there tracks tasks people *deliberately create*. Nobody tracks the promises people *casually make and forget*.
-
-That gap is expensive. A client leaves because the refund never came. A deal dies because the follow-up got buried under three other threads. The technician who was supposed to show up Friday didn't, and nobody noticed until Monday.
-
-The promises live in conversations. The follow-ups live in someone's head. The accountability lives nowhere. Relay is the system whose entire job is to own that handoff.
-
-I didn't build another task manager. I built the missing layer between the message and the outcome.
-
----
-
-## What it actually does
-
+```{=html}
+<p align="center">
 ```
-"I'll send the signed contract by Thursday."
-        │
-        ▼
-  ┌─────────────────┐
-  │  Extraction      │  LLM reads the message, returns structured JSON:
-  │                  │  { promisor, promisee, action, dueAt, confidence, quote }
-  └────────┬────────┘
-           │
-           ▼
-  ┌─────────────────┐
-  │  Trust layer     │  Below 0.85 confidence? Goes to a review queue.
-  │                  │  A human approves or dismisses. No surprise tracking.
-  └────────┬────────┘
-           │
-           ▼
-  ┌─────────────────┐
-  │  Commitment      │  State machine. Append-only event log.
-  │  ledger          │  Every transition is auditable, forever.
-  └────────┬────────┘
-           │
-           ▼
-  ┌─────────────────┐
-  │  Reminders &     │  Fires 24h before, at deadline, then escalates
-  │  escalation      │  to a manager. Deadlines pass → OVERDUE, not forgotten.
-  └────────┬────────┘
-           │
-           ▼
-  ┌─────────────────┐
-  │  Verification    │  Did the promise get kept? Later message in thread
-  │                  │  says "attached" / "done"? Explicit click? Deadline?
-  └─────────────────┘
+`<strong>`{=html}Turn promises buried in conversations into accountable
+commitments.`</strong>`{=html}
+```{=html}
+</p>
+```
+```{=html}
+<p align="center">
+```
+Relay is a commitment-tracking backend that detects promises in everyday
+messages, assigns ownership and deadlines, and follows them through to
+completion---with human review, reminders, and an auditable history.
+```{=html}
+</p>
+```
+```{=html}
+<p align="center">
+```
+`<a href="https://github.com/OWNER/REPO">`{=html}`<img src="https://img.shields.io/badge/status-in%20development-orange" alt="Project status">`{=html}`</a>`{=html}
+`<a href="https://github.com/OWNER/REPO/blob/main/LICENSE">`{=html}`<img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License">`{=html}`</a>`{=html}
+`<img src="https://img.shields.io/badge/Node.js-20-green?logo=node.js" alt="Node.js 20">`{=html}
+`<img src="https://img.shields.io/badge/TypeScript-strict-blue?logo=typescript" alt="TypeScript strict mode">`{=html}
+`<img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql" alt="PostgreSQL 16">`{=html}
+`<img src="https://img.shields.io/badge/Redis-queue-red?logo=redis" alt="Redis">`{=html}
+`<img src="https://img.shields.io/badge/Tests-Vitest-6E9F18?logo=vitest" alt="Vitest">`{=html}
+```{=html}
+</p>
 ```
 
-The loop closes. That's the whole point.
+------------------------------------------------------------------------
 
----
+## The problem
 
-## Design decisions (and why)
+Teams make commitments constantly---in email threads, chats, calls, and
+quick messages.
 
-These are the choices that separate Relay from a weekend prototype. If you're reviewing this repo, this section is the one I'd want you to read.
+> "I'll send the signed contract by Thursday."
+>
+> "The technician will come Friday."
+>
+> "We'll process your refund next week."
 
-**Human-in-the-loop is not optional.**
-An LLM that silently tracks the wrong things is worse than no tracking at all. Every commitment below 0.85 confidence goes to a review queue. The user sees the exact source quote, the proposed owner, the proposed deadline, and hits approve or dismiss. That review feedback becomes labeled training data for the eval harness. Trust is a feature, not an afterthought.
+These promises are easy to miss. Most task tools track work someone
+intentionally created, but commitments often happen casually inside
+conversations and never become tasks.
 
-**Append-only events, not mutable status columns.**
-`CommitmentEvent` rows are never updated and never deleted. The current status is derived from the event sequence. This means the timeline is always truthful, disputes are resolvable by looking at history, and "who changed this and when" is a query, not a guess. It's the same pattern you'd use for financial ledgers, and commitments deserve the same rigor.
+Relay bridges that gap. It turns conversational promises into
+structured, reviewable commitments so teams can see **who promised what,
+to whom, by when, and whether it was fulfilled.**
 
-**Every state change goes through one function.**
-`transition(commitmentId, toStatus, actorId, payload)` is the only way a commitment moves. It validates the transition against a table, writes the event, and emits a domain event atomically. There is no code path that updates `status` directly. When you have one chokepoint, you get audit logs for free and bugs get caught at the boundary instead of in production.
+## How Relay works
 
-**The LLM is a dependency, not the architecture.**
-`LLMProvider` is an interface. OpenAI is one implementation. If a better model ships tomorrow, or a customer demands on-prem inference, or costs spike, I swap one file. The system prompt returns strict JSON, validated by Zod before it touches the database. The model is replaceable. The state machine is not.
+``` mermaid
+flowchart TD
+    A[Incoming message] --> B[Candidate detection]
+    B --> C[LLM extraction]
+    C --> D{Confidence >= 0.85?}
+    D -- Yes --> E[Create commitment]
+    D -- No --> F[Human review queue]
+    F --> G{Approve?}
+    G -- Yes --> E
+    G -- No --> H[Dismiss candidate]
+    E --> I[Append event to ledger]
+    I --> J[Schedule reminders]
+    J --> K[Deadline & verification]
+    K --> L[Fulfilled / Overdue / Escalated]
+```
 
-**Relative dates are resolved against the message, never against "now."**
-"I'll send it tomorrow" sent on a Tuesday means Wednesday. If the message was ingested a week late, resolving "tomorrow" against ingestion time produces a deadline in the past. Every date resolver takes an anchor timestamp — the message's `sentAt` — and refuses to produce dates before the anchor. This is the kind of bug that makes users distrust a product instantly, and it's cheap to prevent.
+1.  **Ingest** --- Receive messages through manual ingestion or a
+    connector.
+2.  **Detect & extract** --- A lightweight prefilter identifies likely
+    promise-containing messages. The LLM extracts structured commitment
+    data.
+3.  **Review** --- Low-confidence candidates are sent to a human review
+    queue rather than silently tracked.
+4.  **Record** --- Approved commitments enter the ledger, with changes
+    represented by immutable events.
+5.  **Remind** --- Background jobs send reminders before and at
+    deadlines, and escalate overdue commitments.
+6.  **Verify** --- Explicit confirmation is preferred. Message-based
+    fulfillment detection is treated as a heuristic.
 
-**Idempotency everywhere.**
-`Message` has a unique constraint on `(organizationId, channel, externalId)`. Connectors can retry, webhooks can fire twice, sync jobs can overlap — the second write is a no-op. The reminder scheduler uses deterministic job IDs (`rem-{commitmentId}-{escalation}`), so re-scheduling cancels the old job instead of duplicating it.
+## Features
 
----
-
-## The hard parts
-
-I want to be honest about what was genuinely difficult, because that's usually where the interesting engineering lives.
-
-**Extraction precision vs. recall.**
-An LLM told to "find commitments" will find commitments in "I'll think about it" and "we should catch up sometime." False positives destroy trust faster than false negatives. The solution is a two-tier pipeline: a cheap regex prefilter eliminates roughly 80% of messages for free, then the LLM runs on the remainder with a strict schema and a required exact quote. Anything under 0.85 confidence goes to the review queue. I maintain a labeled eval set (200 messages, hand-annotated) and report precision/recall per model version. See `src/extraction` and `src/eval`.
-
-**Verification is genuinely unsolved.**
-How do you know a commitment was kept? Three signals, in priority order: (1) the promisor or promisee explicitly marks it done, (2) a later message in the same thread contains fulfillment language ("attached," "sent," "processed") near the commitment's object, (3) the deadline passes. Signals 1 and 3 are reliable. Signal 2 is a heuristic and I treat it as such — it fires only above 0.8 confidence and the event log records it as `via: "auto"` so a reviewer can see it was inferred, not confirmed. I'd rather under-detect fulfillment than falsely close a commitment.
-
-**Reminder correctness under failure.**
-BullMQ jobs can be delayed, workers can crash mid-job, and a commitment can be fulfilled between scheduling and firing. The worker checks the commitment's current status before sending anything. If it's already `FULFILLED` or `CANCELLED`, the job exits silently. If the job itself fails, it retries with exponential backoff up to 3 times, then lands in a dead-letter state. Reminders are annoying when they're wrong and invisible when they're missing — the only safe design is to make both failure modes loud.
-
----
+-   **Commitment extraction:** identify the promisor, promisee, action,
+    deadline, source quote, and confidence.
+-   **Confidence-based review:** candidates below the `0.85` threshold
+    require review.
+-   **Auditable history:** append-only commitment events provide a
+    timeline of state changes.
+-   **Controlled state transitions:** all status changes pass through a
+    single transition function.
+-   **Reminder scheduling:** reminders, deadline checks, overdue sweeps,
+    and escalation jobs run through BullMQ.
+-   **Fulfillment verification:** explicit confirmation and cautious
+    message-based heuristics.
+-   **Multi-tenancy & RBAC:** organization-scoped access and role-based
+    permissions.
+-   **Idempotent ingestion:** duplicate message delivery is guarded by a
+    unique message key.
+-   **LLM provider abstraction:** the extraction layer is not tied to
+    one model provider.
+-   **Analytics:** overview endpoints expose commitment metrics.
+-   **Structured logs:** JSON logs support operational visibility.
 
 ## Architecture
 
-Modular monolith. One deployable, one Postgres, one Redis, fifteen modules with clean boundaries. Microservices would have added operational complexity without solving any problem this product actually has.
+Relay is a **modular monolith**: one backend application, a PostgreSQL
+database, and Redis-backed workers. Modules have defined boundaries
+without the operational overhead of microservices.
 
-| # | Module | Path | Status |
-|---|--------|------|--------|
-| 1 | Auth & Multi-tenancy | `src/auth` | ✅ |
-| 2 | Ingestion | `src/ingest` | ✅ manual; Gmail/Slack connectors stubbed |
-| 3 | Extraction Pipeline | `src/extraction` | ✅ |
-| 4 | Commitment Ledger | `src/domain` | ✅ with tests |
-| 5 | Audit / Event Log | `src/audit` | ✅ append-only |
-| 6 | Review Queue | `src/review` | ✅ |
-| 7 | Verification | `src/verification` | ✅ heuristic |
-| 8 | Reminders & Escalation | `src/reminders`, `src/workers` | ✅ BullMQ |
-| 9 | Notifications | `src/notify` | ✅ pluggable |
-| 10 | Analytics | `src/analytics` | ✅ |
-| 11 | Entity Resolution | `src/resolution` | ✅ |
-| 12 | LLM Abstraction | `src/llm` | ✅ provider-agnostic |
-| 13 | Observability | `src/core` | ✅ structured JSON logs |
-| 14 | API Gateway | `src/routes`, `src/server.ts` | ✅ |
-| 15 | Integrations | `src/ingest/connector.registry.ts` | ✅ registry; OAuth flow TODO |
+``` mermaid
+flowchart LR
+    Client[API Client] --> API[Express API]
+    API --> Auth[Auth & Tenant Context]
+    API --> Ingest[Ingestion]
+    Ingest --> Extract[Extraction Pipeline]
+    Extract --> Review[Review Queue]
+    Review --> Domain[Commitment Domain]
+    Domain --> Audit[Append-only Event Log]
+    Domain --> Scheduler[Reminder Scheduler]
+    Scheduler --> Redis[(Redis / BullMQ)]
+    Redis --> Worker[Background Worker]
+    Worker --> Notify[Notification Channels]
+    API --> DB[(PostgreSQL / Prisma)]
+    Domain --> DB
+    Audit --> DB
+```
 
-### Stack
+### Technology stack
 
-- **Runtime:** Node 20, TypeScript strict mode
-- **API:** Express (deliberately boring — this is not the interesting part)
-- **DB:** Postgres 16 via Prisma. Schema-first, migrations checked in.
-- **Queue:** BullMQ + Redis. Reminders and overdue sweeps.
-- **LLM:** OpenAI `gpt-4o-mini` behind a provider interface. Cheap, fast, and accurate enough for structured extraction. Easily swapped.
-- **Tests:** Vitest. State machine transitions are covered; extraction has an eval harness.
+  Layer           Technology             Purpose
+  --------------- ---------------------- -----------------------------------------
+  Runtime         Node.js 20             Backend runtime
+  Language        TypeScript (strict)    Type-safe application code
+  API             Express                HTTP API
+  Database        PostgreSQL 16          Persistent storage
+  ORM             Prisma                 Schema, migrations, and database access
+  Queue           BullMQ                 Reminder and background jobs
+  Queue backend   Redis                  Job storage and processing
+  LLM             OpenAI `gpt-4o-mini`   Structured commitment extraction
+  Validation      Zod                    Validate model output
+  Testing         Vitest                 Unit and workflow tests
 
----
+## Project structure
 
-## Running it
+``` text
+src/
+├── auth/          # Authentication, tenancy, and access control
+├── ingest/        # Message ingestion and connector registry
+├── extraction/    # Candidate filtering and LLM extraction
+├── domain/        # Commitment rules and state machine
+├── audit/         # Append-only event history
+├── review/        # Human review workflows
+├── verification/  # Fulfillment detection
+├── reminders/     # Reminder scheduling
+├── workers/       # BullMQ background workers
+├── notify/        # Notification channel abstractions
+├── analytics/     # Metrics and overview endpoints
+├── resolution/    # Entity resolution
+├── llm/          # LLM provider abstraction
+├── core/         # Shared infrastructure and logging
+├── routes/        # API routes
+└── server.ts      # Application entry point
 
-```bash
-# 1. Boot dependencies
+prisma/
+└── schema.prisma  # Data model
+```
+
+## Getting started
+
+### Prerequisites
+
+Install the following before running Relay locally:
+
+-   Node.js 20
+-   npm
+-   Docker and Docker Compose
+-   An OpenAI API key
+
+### 1. Start infrastructure
+
+Start PostgreSQL and Redis using Docker Compose:
+
+``` bash
 docker compose up -d
+```
 
-# 2. Install
+### 2. Install dependencies
+
+``` bash
 npm install
+```
 
-# 3. Set up env
+### 3. Configure environment variables
+
+Create your local environment file from the example:
+
+``` bash
 cp .env.example .env
-# Fill in OPENAI_API_KEY and JWT_SECRET
+```
 
-# 4. Migrate and seed
+Add the required values to `.env`:
+
+``` env
+OPENAI_API_KEY=your_openai_api_key
+JWT_SECRET=replace_with_a_long_random_secret
+```
+
+Keep your real credentials out of version control. Never commit `.env`.
+
+### 4. Prepare the database
+
+Generate the Prisma client, run migrations, and seed development data:
+
+``` bash
 npx prisma generate
 npm run migrate
 npm run seed
-
-# 5. Run (two terminals)
-npm run dev       # API on :4000
-npm run worker    # Reminder worker
 ```
 
-### Try the loop
+### 5. Start the application
 
-```bash
-# Ingest a message containing a promise
+Run the API and background worker in separate terminals:
+
+``` bash
+npm run dev
+```
+
+``` bash
+npm run worker
+```
+
+The API is expected to be available at `http://localhost:4000`.
+
+> Check your package scripts and `.env.example` for any additional
+> environment variables required by your local configuration.
+
+## Try the commitment workflow
+
+The following example shows the intended manual-ingestion workflow.
+Replace `<token>` and `<id>` with valid values for your environment.
+
+### 1. Ingest a message
+
+``` bash
 curl -X POST http://localhost:4000/api/ingest/manual \
   -H "Authorization: Bearer <token>" \
   -H "x-org-id: org_demo" \
   -H "Content-Type: application/json" \
-  -d '{"body":"I'"'"'ll send the signed documents by Thursday."}'
-
-# Review what was extracted
-curl http://localhost:4000/api/review -H "x-org-id: org_demo" -H "Authorization: Bearer <token>"
-
-# Approve it
-curl -X POST http://localhost:4000/api/review/<id>/approve \
-  -H "x-org-id: org_demo" -H "Authorization: Bearer <token>"
-
-# See the audit trail
-curl http://localhost:4000/api/commitments/<id>/timeline \
-  -H "x-org-id: org_demo" -H "Authorization: Bearer <token>"
-
-# Watch the numbers
-curl http://localhost:4000/api/analytics/overview \
-  -H "x-org-id: org_demo" -H "Authorization: Bearer <token>"
+  -d '{"body":"I will send the signed documents by Thursday."}'
 ```
 
-Seed credentials: `owner@acme.test` / `password` / org `org_demo`.
+### 2. View candidates awaiting review
 
----
+``` bash
+curl http://localhost:4000/api/review \
+  -H "x-org-id: org_demo" \
+  -H "Authorization: Bearer <token>"
+```
 
-## What's built vs. what's stubbed
+### 3. Approve a candidate
 
-I'd rather you know exactly where the edges are than discover them in an interview.
+``` bash
+curl -X POST http://localhost:4000/api/review/<id>/approve \
+  -H "x-org-id: org_demo" \
+  -H "Authorization: Bearer <token>"
+```
 
-**Fully working end-to-end:**
-Multi-tenant auth with RBAC. Manual message ingest → LLM extraction with confidence gating → review queue → commitment creation → append-only event log → reminder scheduling → overdue sweep → analytics. The whole loop runs on the seed data without any external service beyond Postgres, Redis, and OpenAI.
+### 4. Inspect its timeline
 
-**Interface defined, implementation stubbed:**
-Gmail, Outlook, Slack, and WhatsApp connectors. The `Connector` interface is fixed (`pull(orgId, cursor) → { messages, nextCursor }`), and the normalizer accepts the unified message shape. Filling in a connector means implementing OAuth token exchange, incremental sync using `syncCursor`, and rate-limit handling — real work, but scoped work, with no refactoring required.
+``` bash
+curl http://localhost:4000/api/commitments/<id>/timeline \
+  -H "x-org-id: org_demo" \
+  -H "Authorization: Bearer <token>"
+```
 
-**Email and Slack notification channels:**
-Both are registered as pluggable channels with `send()` stubs. Wiring Resend or a Slack webhook is an afternoon.
+### 5. View analytics
 
-**Frontend:**
-Not in this repo. The API contract is stable and documented above. I built this as the backend-first foundation because the state machine and verification logic are the parts that matter — the UI is the layer on top.
+``` bash
+curl http://localhost:4000/api/analytics/overview \
+  -H "x-org-id: org_demo" \
+  -H "Authorization: Bearer <token>"
+```
 
----
+> Development seed credentials are described in the seed configuration.
+> Use only local, disposable credentials---never expose seeded accounts
+> in a deployed environment.
 
-## Repo tour
+## Core design principles
 
-If you have five minutes, read these in order:
+### Human review is a trust mechanism
 
-1. **`prisma/schema.prisma`** — the data model. Every field has a reason.
-2. **`src/domain/state-machine.ts`** — the transition table. Small, complete, tested.
-3. **`src/audit/audit.service.ts`** — the single choke point for state changes.
-4. **`src/extraction/extractor.ts`** — the ingest-to-commitment pipeline.
-5. **`src/verification/verifier.ts`** — where the honest heuristics live.
-6. **`src/reminders/scheduler.ts`** — reminder correctness under failure.
+Automatic extraction is useful, but false positives can quickly make a
+commitment tracker noisy. Relay routes candidates below `0.85`
+confidence to a review queue, showing the source quote and proposed
+fields so a person can approve or dismiss them.
 
-The rest is glue.
+### Events are append-only
 
----
+Commitment history is represented by events rather than overwritten
+records. The current state can be derived from the event sequence,
+preserving an audit trail of what happened and when.
 
-## What I'd build next
+### One transition path
 
-If I had another two weeks:
+Commitment status changes go through a centralized transition function.
+It validates permitted transitions, records the event, and emits domain
+events---avoiding scattered status updates.
 
-- **Gmail connector, fully wired.** The single most requested integration. `users.messages.list` + `users.messages.get`, cursor stored per-integration, OAuth refresh handled in a service.
-- **The eval harness in CI.** Right now the labeled set is a script. It should run on every PR that touches the extraction prompt, with a threshold that fails the build if precision drops below 0.90.
-- **Dispute resolution UI.** The `DISPUTED` state exists in the machine but has no surface. Real-world promises get contested, and the product needs to handle that gracefully.
-- **On-prem LLM option.** Some customers will not send their email through OpenAI. An `OllamaProvider` implementing the same interface is maybe 40 lines and doubles the addressable market.
+### The LLM is replaceable
 
-The pieces that are hard are built. The pieces that are tedious are stubbed. That's the right tradeoff for a foundation.
+The extraction pipeline depends on an `LLMProvider` interface, not
+directly on one vendor. Model output is schema-validated before being
+used by the application.
 
----
+### Resolve relative dates from the message
+
+Dates such as "tomorrow" are interpreted relative to the message's sent
+timestamp, not the time Relay happens to ingest it. This prevents
+delayed imports from shifting deadlines.
+
+### Design for retries
+
+Message ingestion uses unique external message identifiers, and reminder
+jobs use deterministic IDs to avoid duplicate processing when requests
+or jobs are retried.
+
+## Extraction quality & evaluation
+
+Commitment extraction is a precision-sensitive problem. Phrases such as
+"we should catch up sometime" should not become tracked commitments.
+
+Relay's extraction pipeline uses:
+
+-   A regex-based prefilter to reduce unnecessary LLM calls.
+-   Structured output with schema validation.
+-   A required source quote to keep extracted commitments grounded.
+-   Confidence gating and a human review queue.
+-   A labeled evaluation set to track extraction precision and recall
+    across model changes.
+
+The project describes an evaluation set of 200 hand-annotated messages.
+Metrics should be re-run when prompts, models, or extraction logic
+change.
+
+## Reminder and verification behavior
+
+Reminder jobs are designed to account for worker failures and changing
+commitment status:
+
+-   Reminders are scheduled before and at the deadline, with escalation
+    for overdue items.
+-   Workers check current status before sending notifications.
+-   Fulfilled or cancelled commitments should not receive stale
+    reminders.
+-   Failed jobs retry with exponential backoff, up to the configured
+    limit, before being moved to a dead-letter state.
+-   Explicit user confirmation is preferred over automatic fulfillment
+    inference.
+
+Message-based fulfillment detection is heuristic. It should not be
+treated as proof unless confirmed by an authorized user.
+
+## Modules & implementation status
+
+  ------------------------------------------------------------------------------------
+  Module                  Location                             Status
+  ----------------------- ------------------------------------ -----------------------
+  Authentication &        `src/auth`                           Implemented
+  multi-tenancy                                                
+
+  Manual ingestion        `src/ingest`                         Implemented
+
+  Gmail / Slack           `src/ingest`                         Stubbed
+  connectors                                                   
+
+  Extraction pipeline     `src/extraction`                     Implemented
+
+  Commitment ledger       `src/domain`                         Implemented with tests
+
+  Audit / event log       `src/audit`                          Append-only
+
+  Review queue            `src/review`                         Implemented
+
+  Verification            `src/verification`                   Heuristic
+
+  Reminders & escalation  `src/reminders`, `src/workers`       BullMQ jobs
+
+  Notifications           `src/notify`                         Channel stubs
+
+  Analytics               `src/analytics`                      Implemented
+
+  Entity resolution       `src/resolution`                     Implemented
+
+  LLM abstraction         `src/llm`                            Provider interface
+
+  Observability           `src/core`                           Structured logs
+
+  API                     `src/routes`, `src/server.ts`        Implemented
+
+  Integrations / OAuth    `src/ingest/connector.registry.ts`   Registry; OAuth TODO
+  ------------------------------------------------------------------------------------
+
+## What's implemented and what's not
+
+### Working foundation
+
+The backend workflow is implemented end-to-end for manual ingestion:
+authentication and tenant context, extraction, confidence-based review,
+commitment creation, event history, reminders, overdue sweeps, and
+analytics. It runs with the required infrastructure and an OpenAI API
+key.
+
+### Planned integration work
+
+The connector interfaces are defined, but Gmail, Outlook, Slack, and
+WhatsApp integrations are not fully wired. Production connectors still
+require OAuth/token management, incremental synchronization, cursor
+persistence, and rate-limit handling.
+
+Notification channel implementations for email and Slack are also stubs.
+The frontend is not included in this repository; Relay is currently
+backend-first.
+
+## API overview
+
+  ---------------------------------------------------------------------------------
+  Endpoint                          Method                  Purpose
+  --------------------------------- ----------------------- -----------------------
+  `/api/ingest/manual`              `POST`                  Submit a message for
+                                                            extraction
+
+  `/api/review`                     `GET`                   List candidates for
+                                                            review
+
+  `/api/review/:id/approve`         `POST`                  Approve a candidate
+
+  `/api/commitments/:id/timeline`   `GET`                   Retrieve commitment
+                                                            event history
+
+  `/api/analytics/overview`         `GET`                   View summary analytics
+  ---------------------------------------------------------------------------------
+
+All endpoint examples assume the appropriate authentication token and
+organization context. Consult the route implementation for request
+validation and exact response schemas.
+
+## Repository reading guide
+
+Want to understand the code quickly? Start here:
+
+1.  `prisma/schema.prisma` --- data model and relationships.
+2.  `src/domain/state-machine.ts` --- commitment states and allowed
+    transitions.
+3.  `src/audit/audit.service.ts` --- event recording and audit trail.
+4.  `src/extraction/extractor.ts` --- extraction pipeline.
+5.  `src/verification/verifier.ts` --- fulfillment detection heuristics.
+6.  `src/reminders/scheduler.ts` --- reminder scheduling logic.
+
+These files contain the core decisions. The remaining modules connect
+the workflow together.
+
+## Roadmap
+
+-   [ ] Complete Gmail integration and incremental sync.
+-   [ ] Add extraction evaluation to CI with quality thresholds.
+-   [ ] Build a dispute-resolution interface for the `DISPUTED` state.
+-   [ ] Add an on-prem/local LLM provider (for example, an Ollama-backed
+    implementation).
+-   [ ] Implement email and Slack notification delivery.
+-   [ ] Build a frontend for reviewing, tracking, and resolving
+    commitments.
+
+## Contributing
+
+Contributions, bug reports, and ideas are welcome.
+
+1.  Fork the repository.
+2.  Create a branch for your change.
+3.  Make your changes and add or update tests.
+4.  Run the project's checks locally.
+5.  Open a pull request with a clear description of the change.
+
+For significant changes, open an issue first to discuss the approach.
+
+## Security
+
+-   Do not commit `.env` files, credentials, API keys, access tokens, or
+    real message data.
+-   Use synthetic or anonymized messages for development and tests.
+-   Keep organization boundaries enforced in every request and
+    background job.
+-   Treat extracted model output as untrusted until validated and
+    approved.
+
+If you discover a security issue, please avoid posting sensitive exploit
+details publicly. Contact the repository maintainers privately.
 
 ## License
 
-MIT. Use it, fork it, break it, tell me what I got wrong.
+Relay is released under the **MIT License**. See [`LICENSE`](LICENSE)
+for details.
 
----
+------------------------------------------------------------------------
 
-*Built because the most expensive thing in a service business is a promise nobody tracked.*
+```{=html}
+<p align="center">
+```
+`<em>`{=html}Built because the most expensive thing in a service
+business is a promise nobody tracked.`</em>`{=html}
+```{=html}
+</p>
 ```
