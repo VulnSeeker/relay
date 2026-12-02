@@ -59,23 +59,18 @@ These promises are easy to miss. Most task tools track work someone intentionall
 
 ```mermaid
 flowchart TD
-    A["Incoming message"] --> B["Candidate detection"]
-    B --> C["LLM extraction"]
-    C --> D{"Confidence >= 0.85?"}
-    D -- Yes --> E["Create commitment"]
-    D -- No --> F["Human review queue"]
-    F --> G{"Approve?"}
-    G -- Yes --> E
-    G -- No --> H["Dismiss candidate"]
-    E --> I["Append event to ledger"]
-    I --> J["Schedule reminders"]
-    J --> K["Deadline & verification"]
-    K --> L["Fulfilled / Overdue / Escalated"]
-
-    style A fill:#f9f9f9,stroke:#333,stroke-width:2px
-    style D fill:#ffebee,stroke:#c62828,stroke-width:2px
-    style G fill:#ffebee,stroke:#c62828,stroke-width:2px
-    style L fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px
+    A[Incoming message] --> B[Candidate detection]
+    B --> C[LLM extraction]
+    C --> D{Confidence > 0.85?}
+    D -->|Yes| E[Create commitment]
+    D -->|No| F[Human review queue]
+    F --> G{Approve?}
+    G -->|Yes| E
+    G -->|No| H[Dismiss candidate]
+    E --> I[Append event to ledger]
+    I --> J[Schedule reminders]
+    J --> K[Deadline & verification]
+    K --> L[Fulfilled / Overdue / Escalated]
 ```
 
 1. **Ingest** — Receive messages through manual ingestion or a connector.
