@@ -16,19 +16,7 @@ messages, assigns ownership and deadlines, and follows them through to
 completion---with human review, reminders, and an auditable history.
 ```{=html}
 </p>
-```
-```{=html}
-<p align="center">
-```
-`<a href="https://github.com/OWNER/REPO">`{=html}`<img src="https://img.shields.io/badge/status-in%20development-orange" alt="Project status">`{=html}`</a>`{=html}
-`<a href="https://github.com/OWNER/REPO/blob/main/LICENSE">`{=html}`<img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License">`{=html}`</a>`{=html}
-`<img src="https://img.shields.io/badge/Node.js-20-green?logo=node.js" alt="Node.js 20">`{=html}
-`<img src="https://img.shields.io/badge/TypeScript-strict-blue?logo=typescript" alt="TypeScript strict mode">`{=html}
-`<img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql" alt="PostgreSQL 16">`{=html}
-`<img src="https://img.shields.io/badge/Redis-queue-red?logo=redis" alt="Redis">`{=html}
-`<img src="https://img.shields.io/badge/Tests-Vitest-6E9F18?logo=vitest" alt="Vitest">`{=html}
-```{=html}
-</p>
+
 ```
 
 ------------------------------------------------------------------------
